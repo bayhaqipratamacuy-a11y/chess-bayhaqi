@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catur vs Stockfish</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+:root{--sq:min(calc(100vw - 3.5rem),600px)}
+body{background:#18181b;color:#e4e4e7;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#board{width:var(--sq);height:var(--sq);display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));touch-action:none;user-select:none;border-radius:6px;overflow:hidden;box-shadow:0 8px 30px #0008}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;min-width:0;min-height:0;overflow:hidden}
+.sq.l{background:#f0d9b5}.sq.d{background:#b58863}
+.sq::before{content:'';position:absolute;inset:0;background:var(--ov,transparent)}
+.sq.lm{--ov:rgba(250,204,21,.45)}.sq.sel{--ov:rgba(56,189,248,.55)}.sq.hint{--ov:rgba(56,189,248,.6)}
+.sq.chk{--ov:radial-gradient(circle,rgba(239,68,68,.95) 0%,rgba(239,68,68,.4) 60%,transparent 75%)}
+.sq.dot::after{content:'';position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(20,20,20,.28);z-index:3;pointer-events:none}
+.sq.cap::after{content:'';position:absolute;inset:4%;border-radius:50%;border:5px solid rgba(20,20,20,.28);z-index:3;pointer-events:none}
+.p{position:relative;z-index:2;font-size:calc(var(--sq)/8*.84);line-height:1}
+.p.w,.fl.w{color:#fff;text-shadow:-1px -1px 0 #222,1px -1px 0 #222,-1px 1px 0 #222,1px 1px 0 #222,0 2px 3px #0006}
+.p.b,.fl.b{color:#1c1917;text-shadow:0 0 2px #fff8,0 1px 2px #fff6}
+.fl{position:fixed;z-index:50;pointer-events:none;font-size:calc(var(--sq)/8*1.05);line-height:1;transform:translate(-50%,-55%)}
+.co{position:absolute;font-size:10px;font-weight:700;z-index:4;pointer-events:none;opacity:.8}
+.sq.l .co{color:#b58863}.sq.d .co{color:#f0d9b5}
+#bar{width:1.25rem;display:flex;flex-direction:column;justify-content:flex-end;background:#27272a;border-radius:4px;overflow:hidden}
+#bar.fp{justify-content:flex-start}
+#barW{background:#f4f4f5;height:50%;transition:height .5s}
+.btn{background:#3f3f46;border-radius:8px;padding:.5rem .75rem;font-size:.875rem;font-weight:600;transition:background .15s}
+.btn:hover{background:#52525b}.btn:focus-visible,select:focus-visible{outline:2px solid #f59e0b;outline-offset:2px}
+.btn.pri{background:#d97706;color:#1c1917}.btn.pri:hover{background:#f59e0b}
+select{background:#27272a;border:1px solid #3f3f46;border-radius:8px;padding:.45rem;width:100%;font-size:.875rem}
+</style>
+</head>
+<body class="min-h-screen p-3">
+<main class="max-w-5xl mx-auto flex flex-col lg:flex-row gap-5 items-center lg:items-start justify-center">
+  <section>
+    <div class="flex justify-between items-center mb-2 text-sm" style="width:calc(var(--sq) + 1.75rem)">
+      <h1 class="font-bold text-lg">Catur vs Stockfish</h1>
+      <span id="evl" class="font-mono text-zinc-300">0.0</span>
+    </div>
+    <div class="flex gap-2">
+      <div id="bar"><div id="barW"></div></div>
+      <div style="position:relative;width:var(--sq);height:var(--sq)">
+        <div id="board" aria-label="Papan catur"></div>
+        <svg id="arrows" viewBox="0 0 800 800" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5"></svg>
+      </div>
+    </div>
+    <p id="msg" class="mt-3 text-center text-sm text-amber-400 min-h-[1.25rem]" style="width:calc(var(--sq) + 1.75rem)">Memuat engine…</p>
+  </section>
+
+  <aside class="w-full max-w-[600px] lg:w-80 flex flex-col gap-3">
+    <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-3 grid grid-cols-2 gap-2">
+      <label class="text-xs text-zinc-400 col-span-2">Mode permainan
+        <select id="mode" class="mt-1"><option value="bot">Lawan bot Stockfish</option><option value="pvp">Dua pemain (1 perangkat)</option></select>
+      </label>
+      <label id="lblSide" class="text-xs text-zinc-400">Main sebagai
+        <select id="side" class="mt-1"><option value="w">Putih</option><option value="b">Hitam</option></select>
+      </label>
+      <label id="lblLvl" class="text-xs text-zinc-400">Tingkat kesulitan
+        <select id="lvl" class="mt-1"></select>
+      </label>
+      <button id="bNew" class="btn pri col-span-2">Permainan baru</button>
+    </div>
+
+    <div id="fb" class="bg-zinc-900 border border-zinc-800 rounded-xl p-3 text-sm min-h-[4.5rem] text-zinc-500">Analisis langkah Anda akan tampil di sini.</div>
+
+    <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
+      <div class="text-xs text-zinc-400 mb-1">Riwayat langkah</div>
+      <div id="hist" class="font-mono text-sm h-44 overflow-y-auto"></div>
+    </div>
+
+    <div class="grid grid-cols-3 gap-2">
+      <button id="bUndo" class="btn">Batalkan</button>
+      <button id="bFlip" class="btn">Balik papan</button>
+      <button id="bHint" class="btn">Petunjuk</button>
+    </div>
+    <button id="bAuto" class="btn">Petunjuk otomatis: Aktif</button>
+    <p class="text-xs text-zinc-500">Klik atau seret bidak. Tingkat kesulitan berlaku langsung pada langkah bot berikutnya.</p>
+  </aside>
+</main>
+
+<div id="promo" class="hidden fixed inset-0 z-40 bg-black/70 items-center justify-center">
+  <div class="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
+    <div class="text-sm mb-2 text-center">Promosikan pion menjadi</div>
+    <div id="promoBtns" class="flex gap-2"></div>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const GL={p:'♟\uFE0E',n:'♞\uFE0E',b:'♝\uFE0E',r:'♜\uFE0E',q:'♛\uFE0E',k:'♚\uFE0E'};
+// [label, Skill Level, depth, movetime ms]
+const LV=[['Level 1 · Pemula (±800)',0,1,60],['Level 2 · Pemula+ (±1100)',2,2,100],['Level 3 · Santai (±1400)',5,4,200],
+['Level 4 · Menengah (±1700)',8,6,400],['Level 5 · Klub (±2000)',12,9,700],['Level 6 · Ahli (±2300)',16,12,1200],
+['Level 7 · Master (±2600)',19,15,2000],['Level 8 · Maksimal / GM (2800+)',20,20,3500]];
+// kategori: [nama, warna, simbol]
+const CL={best:['Langkah Terbaik','#22c55e','★'],good:['Baik','#38bdf8','✓'],mid:['Menengah / Kurang Akurat','#eab308','?!'],
+mistake:['Kesalahan Langkah (Mistake)','#f97316','?'],blunder:['Blunder','#ef4444','??']};
+LV.forEach((l,i)=>$('lvl').insertAdjacentHTML('beforeend',`<option value="${i}"${i==3?' selected':''}>${l[0]}</option>`));
+
+/* ---------- Suara (Web Audio) ---------- */
+let AC=null;
+function tone(f,d,type='triangle',v=.15,at=0){try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const t=AC.currentTime+at,o=AC.createOscillator(),g=AC.createGain();
+o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+d)}catch(e){}}
+function sound(m,over){if(over){[523,659,784,1047].forEach((f,i)=>tone(f,.25,'sine',.15,i*.13));return}
+if(m.san.includes('+')||m.san.includes('#')){tone(880,.12,'square',.08);tone(660,.18,'square',.08,.1)}
+else if(m.flags.includes('c')||m.flags.includes('e')){tone(150,.12,'square',.14);tone(100,.15,'sawtooth',.1,.04)}
+else tone(300,.08,'triangle',.2)}
+
+/* ---------- Engine Stockfish (Web Worker via Blob) ---------- */
+let sf=null,onl=null;
+const SRC=['https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js','https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js'];
+const ready=new Promise((ok,no)=>{(async()=>{
+ for(const u of SRC){try{const r=await fetch(u);if(!r.ok)continue;const t=await r.text();
+  sf=new Worker(URL.createObjectURL(new Blob([t],{type:'text/javascript'})));break}catch(e){}}
+ if(!sf)return no(new Error('load'));
+ sf.onmessage=e=>{const l=String(e.data);if(l==='uciok')sf.postMessage('isready');else if(l==='readyok')ok();else if(onl)onl(l)};
+ sf.postMessage('uci')})()});
+ready.then(()=>{engineOK=true;if(!busy&&!over)msg(turnText())}).catch(()=>msg('Engine gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.'));
+let engineOK=false,chain=Promise.resolve();
+function search(fen,depth,mt,skill,mpv=1){
+ const job=()=>new Promise(res=>{let last=null;const pv={};
+  onl=l=>{if(l.startsWith('info')&&l.includes(' score ')&&!/bound/.test(l)){const m=l.match(/score (cp|mate) (-?\d+)/),n=+((l.match(/multipv (\d+)/)||[0,1])[1]),q=l.match(/ pv (\S+)/);
+    if(m){if(n===1)last=[m[1],+m[2]];if(q)pv[n]={sc:[m[1],+m[2]],mv:q[1]}}}
+   else if(l.startsWith('bestmove')){onl=null;res({best:l.split(' ')[1],sc:last,pv})}};
+  sf.postMessage('setoption name Skill Level value '+skill);sf.postMessage('setoption name MultiPV value '+mpv);sf.postMessage('position fen '+fen);
+  sf.postMessage('go depth '+depth+(mt?' movetime '+mt:''))});
+ const p=chain.then(()=>ready).then(job);chain=p.catch(()=>{});return p}
+// Evaluasi posisi dari sudut pandang Putih (centipawn)
+async function analyze(fen){
+ const g=new Chess(fen);
+ if(g.game_over())return{cp:g.in_checkmate()?(g.turn()==='w'?-10000:10000):0,best:null};
+ const r=await search(fen,12,2500,20,3),s=g.turn()==='w'?1:-1,
+ conv=sc=>(sc[0]==='cp'?sc[1]:(sc[1]>0?1:-1)*(10000-Math.abs(sc[1])*10))*s;
+ const cands=Object.keys(r.pv).sort().map(k=>({mv:r.pv[k].mv,cp:conv(r.pv[k].sc)}));
+ return{cp:r.sc?conv(r.sc):0,best:r.best,cands}}
+
+/* ---------- State ---------- */
+let game=new Chess(),player='w',flipped=false,sel=null,lastMove=null,hint=null,cls=[],busy=false,over=false,gen=0,ana=null,anaP=Promise.resolve(null);
+const msg=t=>$('msg').textContent=t;
+let mode='bot';
+const me=()=>mode==='pvp'?game.turn():player;
+const turnText=()=>mode==='pvp'?'Giliran '+(game.turn()==='w'?'Putih':'Hitam')+(game.in_check()?' (Skak!)':''):engineOK?'Giliran Anda':'Memuat engine…';
+
+function bar(cp){const pct=100/(1+Math.exp(-cp/400));$('barW').style.height=pct+'%';
+ $('bar').classList.toggle('fp',flipped);
+ $('evl').textContent=Math.abs(cp)>=9000?(cp>0?'+':'-')+'M'+Math.round((10000-Math.abs(cp))/10):(cp>0?'+':'')+(cp/100).toFixed(1)}
+function runAnalysis(){const fen=game.fen(),g=gen;ana=null;
+ anaP=analyze(fen).then(r=>{if(g===gen&&fen===game.fen()){ana=r;bar(r.cp);drawArrows()}return r}).catch(()=>null);return anaP}
+
+/* ---------- Render ---------- */
+function render(){
+ const targets=sel?game.moves({square:sel,verbose:true}):[];
+ let kingSq=null;if(game.in_check())game.board().forEach((row,r)=>row.forEach((c,f)=>{if(c&&c.type==='k'&&c.color===game.turn())kingSq='abcdefgh'[f]+(8-r)}));
+ let h='';
+ for(let r=0;r<8;r++)for(let f=0;f<8;f++){
+  const rank=flipped?r+1:8-r,file=flipped?7-f:f,sq='abcdefgh'[file]+rank,pc=game.get(sq),t=targets.find(m=>m.to===sq);
+  let c='sq '+((file+rank)%2===0?'l':'d');
+  if(lastMove&&lastMove.includes(sq))c+=' lm';if(sel===sq)c+=' sel';if(sq===kingSq)c+=' chk';
+  if(t)c+=pc?' cap':' dot';
+  h+=`<div class="${c}" data-sq="${sq}">`+(f===0?`<span class="co" style="left:3px;top:2px">${rank}</span>`:'')+(r===7?`<span class="co" style="right:3px;bottom:1px">${'abcdefgh'[file]}</span>`:'')+
+   (pc?`<span class="p ${pc.color}">${GL[pc.type]}</span>`:'')+'</div>'}
+ $('board').innerHTML=h;bar_orient();
+ drawArrows()}
+let autoHint=true;
+// 3 kandidat langkah terbaik: emas (terbaik), biru, merah muda; label = evaluasi dari sudut pandang pemain
+function drawArrows(){
+ let s='';
+ if(!busy&&!over&&game.turn()===me()&&ana&&ana.cands&&(autoHint||hint)){
+  const col=['#f59e0b','#38bdf8','#fb7185'],sign=game.turn()==='w'?1:-1,
+  xy=q=>{const f='abcdefgh'.indexOf(q[0]),r=+q[1];return[(flipped?7-f:f)*100,(flipped?r-1:8-r)*100]};
+  const cs=ana.cands.slice(0,3);
+  if(cs[0]){const[a,b]=[xy(cs[0].mv.slice(0,2)),xy(cs[0].mv.slice(2,4))];
+   s+=`<rect x="${a[0]}" y="${a[1]}" width="100" height="100" fill="#38bdf8" fill-opacity=".45"/><rect x="${b[0]}" y="${b[1]}" width="100" height="100" fill="#38bdf8" fill-opacity=".45"/>`}
+  for(let i=cs.length-1;i>=0;i--){const c=cs[i],t=xy(c.mv.slice(2,4)),v=c.cp*sign;
+   const txt=Math.abs(v)>=9000?(v>0?'+':'-')+'M'+Math.round((10000-Math.abs(v))/10):(v>0?'+':'')+(v/100).toFixed(1);
+   s+=arrow(c.mv.slice(0,2),c.mv.slice(2,4),col[i],i?.75:.92)+
+   `<rect x="${t[0]+32}" y="${t[1]+4}" width="64" height="28" rx="8" fill="#18181b" fill-opacity=".88"/><text x="${t[0]+64}" y="${t[1]+25}" fill="${col[i]}" font-size="21" font-weight="700" text-anchor="middle" font-family="system-ui,sans-serif">${txt}</text>`}}
+ $('arrows').innerHTML=s}
+// Panah dari petak a ke petak b (koordinat SVG 800x800, mengikuti orientasi papan)
+function arrow(a,b,color,op=.9){
+ const pt=s=>{const f='abcdefgh'.indexOf(s[0]),r=+s[1];return[((flipped?7-f:f)+.5)*100,((flipped?r-1:8-r)+.5)*100]};
+ const[x1,y1]=pt(a),[x2,y2]=pt(b),dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy),ux=dx/len,uy=dy/len,px=-uy,py=ux,hl=48,hw=40,lw=11,sx=x1+ux*18,sy=y1+uy*18,bx=x2-ux*hl,by=y2-uy*hl;
+ const P=[[sx+px*lw,sy+py*lw],[bx+px*lw,by+py*lw],[bx+px*hw,by+py*hw],[x2,y2],[bx-px*hw,by-py*hw],[bx-px*lw,by-py*lw],[sx-px*lw,sy-py*lw]];
+ return`<polygon points="${P.map(p=>p.map(v=>v.toFixed(1)).join(',')).join(' ')}" fill="${color}" fill-opacity="${op}" stroke="#78350f" stroke-opacity=".35" stroke-width="2"/>`}
+function bar_orient(){$('bar').classList.toggle('fp',flipped)}
+function hist(){const h=game.history();let s='';
+ const cell=i=>i>=h.length?'<span></span>':`<span>${h[i]} ${cls[i]?`<b style="color:${CL[cls[i].c][1]}" title="${CL[cls[i].c][0]}">${CL[cls[i].c][2]}</b>`:''}</span>`;
+ for(let i=0;i<h.length;i+=2)s+=`<div class="grid grid-cols-[2rem_1fr_1fr] gap-1 py-0.5"><span class="text-zinc-500">${i/2+1}.</span>${cell(i)}${cell(i+1)}</div>`;
+ $('hist').innerHTML=s;$('hist').scrollTop=1e5}
+function fb(c,loss,best,who){const k=CL[c];
+ $('fb').innerHTML=`<div class="flex items-center gap-2"><span class="inline-flex items-center justify-center w-7 h-7 rounded-full font-bold text-zinc-900" style="background:${k[1]}">${k[2]}</span>
+ <div><div class="font-semibold" style="color:${k[1]}">${who?who+': ':''}${k[0]}</div><div class="text-xs text-zinc-400">Selisih evaluasi: ${loss>0?'-':''}${Math.abs(Math.round(loss))} cp</div></div></div>`+
+ ((c==='mistake'||c==='blunder')&&best?`<div class="mt-2 text-zinc-200">Langkah terbaik seharusnya: <b class="text-green-400">${best}</b></div>`:'')}
+
+/* ---------- Akhir permainan ---------- */
+function finish(){over=true;busy=false;let t='Permainan selesai.';
+ if(game.in_checkmate())t='Skakmat! '+(mode==='pvp'?(game.turn()==='w'?'Hitam':'Putih')+' menang!':(game.turn()===player?'Bot menang.':'Anda menang!'));
+ else if(game.in_stalemate())t='Remis: stalemate.';else if(game.in_threefold_repetition())t='Remis: pengulangan tiga kali.';
+ else if(game.insufficient_material())t='Remis: material tidak cukup.';else t='Remis: aturan 50 langkah.';
+ msg(t);const m=game.history({verbose:true}).slice(-1)[0];sound(m,true);
+ const g=gen;analyze(game.fen()).then(r=>{if(g===gen)bar(r.cp)})}
+
+/* ---------- Langkah pemain ---------- */
+function tryMove(from,to){
+ const ms=game.moves({square:from,verbose:true}).filter(m=>m.to===to);
+ if(!ms.length){sel=null;render();return}
+ if(ms[0].promotion){
+  const box=$('promoBtns');box.innerHTML='';
+  ['q','r','b','n'].forEach(p=>{const b=document.createElement('button');b.className='btn !text-4xl !px-3 fl-btn';
+   b.innerHTML=`<span class="${me()==='w'?'fl w':'fl b'}" style="position:static;transform:none;font-size:2.4rem">${GL[p]}</span>`;
+   b.onclick=()=>{$('promo').classList.add('hidden');$('promo').classList.remove('flex');playerMove(from,to,p)};box.appendChild(b)});
+  $('promo').classList.remove('hidden');$('promo').classList.add('flex');return}
+ playerMove(from,to)}
+async function playerMove(from,to,promo){
+ const g=gen,col=game.turn(),pvp=mode==='pvp',beforeFen=game.fen(),beforeP=anaP;
+ const mv=game.move({from,to,promotion:promo});if(!mv)return;
+ sel=null;hint=null;lastMove=[from,to];cls.push(null);busy=!pvp;
+ const afterP=pvp?runAnalysis():null;
+ render();hist();sound(mv,false);
+ const idx=cls.length-1;
+ if(game.game_over()){finish()}else msg(pvp?turnText():'Menganalisis langkah…');
+ let before=null,after=null;
+ try{before=await beforeP;after=pvp?await afterP:await analyze(game.fen())}catch(e){}
+ if(g!==gen)return;
+ if(before&&after){
+  const uci=from+to+(promo||''),sign=col==='w'?1:-1,loss=sign*(before.cp-after.cp);
+  let c;if(uci===before.best||loss<=20)c='best';else if(loss<50)c='good';else if(loss<=100)c='mid';else if(loss<=250)c='mistake';else c='blunder';
+  let bs=null;if(before.best){const t=new Chess(beforeFen),m=t.move({from:before.best.slice(0,2),to:before.best.slice(2,4),promotion:before.best[4]});bs=m&&m.san}
+  cls[idx]={c,loss};hist();fb(c,loss,bs,pvp?(col==='w'?'Putih':'Hitam'):'');if(!pvp)bar(after.cp)}
+ if(over||pvp)return;
+ await botMove(g)}
+
+/* ---------- Langkah bot ---------- */
+async function botMove(g){
+ busy=true;msg('Bot berpikir…');render();
+ const L=LV[+$('lvl').value];let r;
+ try{r=await search(game.fen(),L[2],L[3],L[1])}catch(e){msg('Engine tidak tersedia.');busy=false;return}
+ if(g!==gen)return;
+ const mv=game.move({from:r.best.slice(0,2),to:r.best.slice(2,4),promotion:r.best[4]});
+ if(!mv){busy=false;return}
+ cls.push(null);lastMove=[mv.from,mv.to];render();hist();sound(mv,false);
+ if(game.game_over()){finish();return}
+ runAnalysis();busy=false;msg(game.in_check()?'Skak! Giliran Anda':turnText())}
+
+/* ---------- Input papan: klik & seret ---------- */
+$('board').addEventListener('pointerdown',e=>{
+ const el=e.target.closest('[data-sq]');if(!el||busy||over||game.turn()!==me())return;
+ const sq=el.dataset.sq,pc=game.get(sq);
+ if(sel&&sel!==sq&&game.moves({square:sel,verbose:true}).some(m=>m.to===sq)){tryMove(sel,sq);return}
+ if(pc&&pc.color===me()){sel=sq;hint=null;render();startDrag(e,sq,pc)}else{sel=null;render()}});
+function startDrag(e,from,pc){
+ const fl=document.createElement('span');fl.className='fl '+pc.color;fl.textContent=GL[pc.type];document.body.appendChild(fl);
+ const src=document.querySelector(`[data-sq="${from}"] .p`);if(src)src.style.opacity='.3';
+ const mv=ev=>{fl.style.left=ev.clientX+'px';fl.style.top=ev.clientY+'px'};mv(e);
+ const up=ev=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);fl.remove();
+  const t=document.elementFromPoint(ev.clientX,ev.clientY),cell=t&&t.closest('[data-sq]');
+  if(cell&&cell.dataset.sq!==from)tryMove(from,cell.dataset.sq);else if(src)src.style.opacity=''};
+ window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up)}
+
+/* ---------- Tombol ---------- */
+function newGame(){
+ gen++;if(sf&&onl)sf.postMessage('stop');
+ game=new Chess();mode=$('mode').value;player=$('side').value;flipped=mode==='bot'&&player==='b';cls=[];sel=lastMove=hint=null;busy=false;over=false;ana=null;
+ $('fb').textContent='Analisis langkah Anda akan tampil di sini.';render();hist();bar(0);msg(turnText());
+ if(mode==='bot'&&player==='b')botMove(gen);else runAnalysis()}
+$('bNew').onclick=newGame;
+$('bFlip').onclick=()=>{flipped=!flipped;render();bar(ana?ana.cp:0)};
+$('bUndo').onclick=()=>{
+ if(busy||!game.history().length)return;
+ gen++;while(game.history().length){const m=game.undo();cls.pop();if(mode==='pvp'||m.color===player)break}
+ over=false;sel=hint=null;const h=game.history({verbose:true}),l=h[h.length-1];lastMove=l?[l.from,l.to]:null;
+ $('fb').textContent='Langkah dibatalkan.';render();hist();msg(turnText());runAnalysis()};
+$('bHint').onclick=async()=>{
+ if(busy||over||game.turn()!==me())return;msg('Mencari petunjuk…');
+ const r=ana||await anaP;if(!r||!r.best){msg(turnText());return}
+ const m=new Chess(game.fen()).move({from:r.best.slice(0,2),to:r.best.slice(2,4),promotion:r.best[4]});
+ hint=true;sel=null;render();msg('Petunjuk: '+(m?m.san:r.best))};
+
+$('mode').onchange=()=>{const p=$('mode').value==='pvp';
+ $('lblSide').style.display=p?'none':'';$('lblLvl').style.display=p?'none':'';
+ autoHint=!p;$('bAuto').textContent='Petunjuk otomatis: '+(autoHint?'Aktif':'Mati')};
+$('bAuto').onclick=()=>{autoHint=!autoHint;hint=null;$('bAuto').textContent='Petunjuk otomatis: '+(autoHint?'Aktif':'Mati');drawArrows()};
+newGame();
+</script>
+</body>
+</html>
