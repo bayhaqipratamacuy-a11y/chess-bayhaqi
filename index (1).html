@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lawan Latihan Catur</title>
+<style>
+:root{--bg:#14201f;--panel:#1d2d2b;--ink:#e6efec;--mute:#8fa8a3;--light:#dfe8e4;--dark:#5f8580;--sel:#e0b84c;--hint:rgba(224,184,76,.55);--last:rgba(224,184,76,.28);--btn:#2c4743}
+@media (prefers-color-scheme: light){:root{--bg:#e9efed;--panel:#fff;--ink:#16302c;--mute:#53706b;--btn:#d3e0dd}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,"Times New Roman",serif;min-height:100vh;display:flex;justify-content:center;padding:16px}
+main{width:100%;max-width:520px}
+h1{font-size:1.5rem;margin:4px 0 12px;font-weight:600}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+select,button{font:inherit;font-size:.95rem;padding:8px 12px;border-radius:6px;border:1px solid transparent;background:var(--btn);color:var(--ink);cursor:pointer}
+select:focus-visible,button:focus-visible,.sq:focus-visible{outline:3px solid var(--sel);outline-offset:1px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1;border-radius:6px;overflow:hidden;user-select:none}
+.sq{display:flex;align-items:center;justify-content:center;font-size:min(9vw,46px);line-height:1;position:relative;cursor:pointer;border:0;padding:0;border-radius:0}
+.sq.l{background:var(--light)}.sq.d{background:var(--dark)}
+.sq.last::after{content:"";position:absolute;inset:0;background:var(--last)}
+.sq.sel{box-shadow:inset 0 0 0 4px var(--sel)}
+.sq.hint::before{content:"";position:absolute;width:30%;height:30%;border-radius:50%;background:var(--hc,var(--hint));z-index:1}
+.sq.hint.cap::before{width:86%;height:86%;background:transparent;border:5px solid var(--hc,var(--hint))}
+.sq.q-b{--hc:#3b82f6}.sq.q-y{--hc:#eab308}.sq.q-r{--hc:#ef4444}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.85rem;color:var(--mute);margin:10px 0 0;align-items:center}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.tog{display:flex;align-items:center;gap:6px;font-size:.95rem}
+.sq.chk{background:#c2574b}
+.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000,0 1px 3px #000;position:relative;z-index:2}
+.b{color:#111;text-shadow:0 0 1px #fff;position:relative;z-index:2}
+#status{margin:12px 0 6px;min-height:1.6em;font-size:1.05rem}
+#moves{color:var(--mute);font-size:.9rem;line-height:1.5;max-height:5.5em;overflow:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>Lawan Latihan Catur</h1>
+<div class="bar">
+  <select id="level" aria-label="Level lawan">
+    <option value="0">Pemula (~1000)</option>
+    <option value="1" selected>Menengah (~1400)</option>
+    <option value="2">Mahir (~1700)</option>
+  </select>
+  <select id="side" aria-label="Warna Anda">
+    <option value="w">Main putih</option>
+    <option value="b">Main hitam</option>
+  </select>
+  <button id="new">Game baru</button>
+  <button id="undo">Batalkan langkah</button>
+  <label class="tog"><input type="checkbox" id="hints" checked> Petunjuk latihan</label>
+</div>
+<div class="legend" id="legend">
+  <span><i style="background:#3b82f6"></i>Biru: langkah terbaik (~100%)</span>
+  <span><i style="background:#eab308"></i>Kuning: cukup, cenderung imbang (~60%)</span>
+  <span><i style="background:#ef4444"></i>Merah: blunder (~25%)</span>
+</div>
+<div id="board" role="grid" aria-label="Papan catur"></div>
+<div id="status" aria-live="polite"></div>
+<div id="moves"></div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+const G = {w:{k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"}};
+const VAL = {p:100,n:320,b:330,r:500,q:900,k:0};
+// Parameter "manusiawi" per level: kedalaman, suhu pemilihan (cp), peluang salah langkah
+const LV = [
+  {depth:2, temp:140, blunder:.14},
+  {depth:2, temp:60,  blunder:.06},
+  {depth:3, temp:25,  blunder:.02}
+];
+let chess, human = "w", sel = null, targets = [], last = null, busy = false;
+let hintsOn = true, hintMap = {}, note = "";
+const CLS = {"q-b":"Biru: langkah terbaik","q-y":"Kuning: langkah cukup, posisi bisa menjadi imbang","q-r":"Merah: blunder, peluang Anda turun jauh"};
+// Menilai semua langkah legal Anda; selisih skor (centipawn) dari langkah terbaik menentukan warna
+function analyze(){
+  hintMap = {};
+  if(!hintsOn || chess.game_over() || chess.turn()!==human) return;
+  const sc = chess.moves({verbose:true}).map(m=>{
+    chess.move(m); const s = -nega(chess,2,-Infinity,Infinity); chess.undo();
+    return {m,s};
+  });
+  const best = Math.max(...sc.map(x=>x.s));
+  for(const {m,s} of sc){
+    if(m.promotion && m.promotion!=="q") continue;
+    const loss = best - s;
+    hintMap[m.from+m.to] = loss<=40 ? "q-b" : loss<=150 ? "q-y" : "q-r";
+  }
+}
+const el = document.getElementById("board");
+const sqName = (r,c,flip) => { const f = flip ? 7-c : c, rk = flip ? r : 7-r; return "abcdefgh"[f] + (rk+1); };
+
+function evaluate(ch){
+  let s = 0;
+  const b = ch.board();
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p = b[r][c]; if(!p) continue;
+    let v = VAL[p.type];
+    const cen = 3.5 - Math.max(Math.abs(c-3.5), Math.abs(r-3.5)) ;      // bonus pusat
+    if(p.type==="n"||p.type==="b") v += cen*8;
+    if(p.type==="p"){ const adv = p.color==="w" ? 6-r : r-1; v += adv*6 + cen*3; }
+    if(p.type==="k"){ const home = p.color==="w" ? r : 7-r; v += home>=6 ? 10 : -10; }
+    s += p.color==="w" ? v : -v;
+  }
+  return ch.turn()==="w" ? s : -s;
+}
+function order(ms){ return ms.sort((a,b)=>(b.captured?VAL[b.captured]:0)-(a.captured?VAL[a.captured]:0)); }
+function nega(ch,d,a,b){
+  if(ch.in_checkmate()) return -99000-d;
+  if(ch.in_draw()||ch.insufficient_material()) return 0;
+  if(d===0) return evaluate(ch);
+  let best=-Infinity;
+  for(const m of order(ch.moves({verbose:true}))){
+    ch.move(m); const s=-nega(ch,d-1,-b,-a); ch.undo();
+    if(s>best)best=s; if(s>a)a=s; if(a>=b)break;
+  }
+  return best;
+}
+function pickMove(){
+  const L = LV[+document.getElementById("level").value];
+  const ms = chess.moves({verbose:true});
+  const sc = ms.map(m=>{
+    chess.move(m);
+    let s = -nega(chess,L.depth-1,-Infinity,Infinity);
+    chess.undo();
+    if(m.captured) s += 12;                 // manusia suka menangkap
+    if(/\+/.test(m.san)) s += 10;           // dan memberi skak
+    return {m,s};
+  }).sort((a,b)=>b.s-a.s);
+  if(Math.random()<L.blunder) return ms.length>1 ? sc[Math.floor(Math.random()*Math.min(4,sc.length))].m : sc[0].m;
+  const best = sc[0].s;
+  const w = sc.map(x=>Math.exp((x.s-best)/L.temp));
+  let t = Math.random()*w.reduce((a,b)=>a+b,0);
+  for(let i=0;i<sc.length;i++){ t-=w[i]; if(t<=0) return sc[i].m; }
+  return sc[0].m;
+}
+
+function render(){
+  const flip = human==="b";
+  el.innerHTML = "";
+  const b = chess.board();
+  const kingSq = chess.in_check() ? findKing(chess.turn()) : null;
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const n = sqName(r,c,flip);
+    const rr = flip ? 7-r : r, cc = flip ? 7-c : c;
+    const p = b[rr][cc];
+    const d = document.createElement("button");
+    d.className = "sq "+((r+c)%2===0?"l":"d");
+    if(last && (last.from===n||last.to===n)) d.classList.add("last");
+    if(sel===n) d.classList.add("sel");
+    if(n===kingSq) d.classList.add("chk");
+    const t = targets.find(x=>x.to===n);
+    if(t){
+      d.classList.add("hint");
+      if(t.captured||t.flags.includes("e")) d.classList.add("cap");
+      const q = hintsOn && hintMap[sel+n]; if(q) d.classList.add(q);
+    }
+    d.setAttribute("aria-label", n + (p ? " "+p.color+p.type : ""));
+    if(p) d.innerHTML = `<span class="${p.color}">${G.w[p.type]}</span>`;
+    d.onclick = ()=>click(n);
+    el.appendChild(d);
+  }
+  const h = chess.history();
+  let txt = ""; h.forEach((m,i)=>{ txt += (i%2===0 ? (i/2+1)+". " : "") + m + " "; });
+  document.getElementById("moves").textContent = txt;
+  const mv = document.getElementById("moves"); mv.scrollTop = mv.scrollHeight;
+  status();
+}
+function findKing(col){
+  const b = chess.board();
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){ const p=b[r][c]; if(p&&p.type==="k"&&p.color===col) return "abcdefgh"[c]+(8-r); }
+}
+function status(){
+  const s = document.getElementById("status");
+  if(chess.in_checkmate()) s.textContent = chess.turn()===human ? "Skakmat. Anda kalah." : "Skakmat. Anda menang!";
+  else if(chess.in_stalemate()) s.textContent = "Remis: stalemate.";
+  else if(chess.in_draw()) s.textContent = "Remis.";
+  else s.textContent = busy ? "Lawan sedang berpikir…" : (chess.turn()===human ? "Giliran Anda"+(chess.in_check()?" (skak)":"")+(note?". Langkah sebelumnya, "+note:"") : "");
+}
+function click(n){
+  if(busy || chess.game_over() || chess.turn()!==human) return;
+  const t = targets.find(x=>x.to===n);
+  if(sel && t){
+    note = hintsOn && hintMap[sel+n] ? CLS[hintMap[sel+n]].toLowerCase() : "";
+    const m = chess.move({from:sel,to:n,promotion:"q"});
+    last = m; sel = null; targets = []; hintMap = {}; render(); botTurn(); return;
+  }
+  const p = chess.get(n);
+  if(p && p.color===human){ sel = n; targets = chess.moves({square:n,verbose:true}); }
+  else { sel = null; targets = []; }
+  render();
+}
+function botTurn(){
+  if(chess.game_over()) return;
+  busy = true; status();
+  setTimeout(()=>{
+    const m = pickMove();
+    if(m){ const r = chess.move(m); last = r; }
+    busy = false; analyze(); render();
+  }, 350 + Math.random()*500);
+}
+function start(){
+  chess = new Chess(); human = document.getElementById("side").value;
+  sel = null; targets = []; last = null; busy = false; note = ""; hintMap = {};
+  if(human==="b") { render(); botTurn(); } else { analyze(); render(); }
+}
+document.getElementById("hints").onchange = e=>{
+  hintsOn = e.target.checked;
+  document.getElementById("legend").style.display = hintsOn ? "" : "none";
+  note = ""; analyze(); render();
+};
+document.getElementById("new").onclick = start;
+document.getElementById("side").onchange = start;
+document.getElementById("undo").onclick = ()=>{
+  if(busy) return;
+  chess.undo(); if(chess.turn()!==human) chess.undo();
+  sel = null; targets = []; last = null; note = ""; analyze(); render();
+};
+start();
+</script>
+</body>
+</html>
